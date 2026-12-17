@@ -1385,3 +1385,20 @@ at pushDisplays (...main.js:930)`。显示器休眠/唤醒、改分辨率、插�
 `dsh --profile web --dump-config` 能看到 dsh-pet 行；web profile 启动日志里 pet 插件已
 进入加载（waiting for connection —— 该 web profile 还有自己的旧 `trustedHosts: ctx.webRuntime`
 配置问题，与本插件无关）。需要重启桌面 App 才会重新组合。
+
+### 坑 32：DSH 0.3 模型选择变为会话级，余额仍读「默认模型」
+
+**背景**：0.3 的模型/API 选择是**会话级**的（`modelSelection` 投影：`pending ?? lastUsed`），
+`agentDefaultModel.currentSelection()` 现在只是「新会话的默认值」，会话里切换模型不会改它。
+余额接口之前一直读 `agentDefaultModel.currentSelection().provider` → 余额不会跟随你的切换。
+
+**修法（A）**：`/balance` 现在先取「最近活跃会话」的 provider，取不到再退回默认模型：
+
+1. `ctx.sessions.list()` 里按会话最后事件时间（`session.eventAt(seq-1).time`）找最新的；
+2. `ctx.get('sessionProjections').getProjections(session).values.modelSelection` 取
+   `next ?? lastUsed` 的 `provider`；
+3. 再走原来的 `queryBalance(provider, …)`（deepseek-official / opencode-go 映射表不变）。
+
+**边界**：无会话 / 投影未注册 / 还没选过 → 回退 `agentDefaultModel`（原行为）。
+**单测**：mock 4 种情形（多会话取最新、pending 优先、无会话、无 projections）全部符合预期。
+需要重启 DSH 让 host 插件的新代码生效。

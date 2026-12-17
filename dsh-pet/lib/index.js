@@ -1584,6 +1584,40 @@ function apply(ctx) {
 		} catch { /* older hosts have no such event; fall back to the bare URL */ }
 		return base;
 	};
+	/**
+	 * 取「最近活跃会话」的模型选择 provider（DSH 0.3 起模型选择是**会话级**的）。
+	 *
+	 * 0.3 之前全局只有一个模型选择（agentDefaultModel）；0.3 改为每个 Session 自己的
+	 * `modelSelection` 投影：`pending ?? lastUsed`（未用过的待生效选择优先）。
+	 * 余额应该跟随「你现在在用的 API」→ 取最近有事件的那条会话。
+	 * 取不到（无会话 / 投影未注册 / 尚未选过模型）→ 返回 null，调用方退回默认模型。
+	 */
+	const latestSessionProvider = () => {
+		try {
+			const list = ctx.sessions?.list?.() ?? [];
+			let best = null;
+			let bestTime = -1;
+			for (const session of list) {
+				let t = 0;
+				try {
+					const seq = Number(session?.seq ?? 0);
+					const last = seq > 0 && typeof session.eventAt === "function" ? session.eventAt(seq - 1) : null;
+					t = Number(last?.time ?? session?.header?.createdAt ?? 0);
+				} catch { t = 0; }
+				if (t > bestTime) { bestTime = t; best = session; }
+			}
+			if (!best) return null;
+			const projections = typeof ctx.get === "function" ? ctx.get("sessionProjections") : null;
+			if (!projections || typeof projections.getProjections !== "function") return null;
+			const snap = projections.getProjections(best);
+			const view = snap && snap.values ? snap.values.modelSelection : null;
+			const sel = view ? (view.next ?? view.lastUsed ?? null) : null;
+			return sel && typeof sel.provider === "string" && sel.provider.length > 0 ? sel.provider : null;
+		} catch {
+			return null;
+		}
+	};
+
 	const sessionListPayload = () => {
 		const rows = [];
 		// 状态→档位索引（与 shared/work-status.ts 的 WORK_STATUS_STATES 严格同序，只可追加）
@@ -2048,7 +2082,9 @@ function apply(ctx) {
 			};
 			try {
 				const sel = ctx.agentDefaultModel.currentSelection();
-				const result = await queryBalance(sel.provider, async (ref) => {
+				// 0.3：模型选择是会话级的 → 优先用「最近活跃会话」的 provider；取不到再退回默认模型
+				const provider = latestSessionProvider() ?? sel.provider;
+				const result = await queryBalance(provider, async (ref) => {
 					const rc = await ctx.credentials.resolve(credentialRef(ref));
 					return rc?.value;
 				});
