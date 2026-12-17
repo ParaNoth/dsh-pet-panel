@@ -1359,3 +1359,29 @@ at pushDisplays (...main.js:930)`。显示器休眠/唤醒、改分辨率、插�
    `lsappinfo` 验证：helper 的 `ApplicationType = "UIElement"`（无 Dock 图标）。
 
 **验证**：同环境 20 秒观察期 —— `displays changed` **0 次**、`dpi-probe` 子进程 **0 个**（修复前 12 次 / 持续）。
+
+### 坑 31：DSH 桌面版更新到 0.3.0-rc.3 后桌宠不出现（兼容性门禁）
+
+**症状**：桌面版自动更新到 **0.3.0-rc.3** 后，桌宠消失。
+`plugin_manager.list_bundles` 显示：`dsh-pet` → `error: incompatible-version`，9 个
+`@deepseek-ai/dsh-*` peer 都还是 `^0.2.0-rc.1`（不接受 0.3.x）→ 整个 bundle 被跳过。
+
+**按升级指南（dsh-upgrade-plugin → upgrade-guide）确认的 0.3 破坏性变更，逐项修**：
+
+| 变更（0.3） | 我们的改法 |
+|---|---|
+| 兼容性判定优先读 `engines.dsh`（`@deepseek-ai/dsh-version.md`：有它时 peer 范围不再参与） | package.json 加 `"engines": {"dsh": "^0.2.0-rc.1 \|\| ^0.3.0-rc.3"}`；9 个 dsh peer + react peer 同样放宽（`^18.2.0 \|\| ^19.0.0`） |
+| `webServer.register` 路由**默认 `auth: "required"`**（v0.2.2-rc.2 connection-page-peer） | 我们的 `/dsh-pet-7340/*` 原本就是公开本地路由 → 显式 `auth: "anonymous"` |
+| `Connection.authenticatedUrl` **被移除**（同上） | `authenticatedAppUrl()` 保留旧路径（有就用），没有则发 `webserver/entry-url` 事件收集条目、取 `url` |
+
+**未受影响**（已核对 0.3 asar 源码）：`webServer.port`、`ctx.sessions.list`、
+`ctx.commands.register`、`ctx.agentDefaultModel.currentSelection`、`ctx.credentials.resolve`、
+`ctx.llm`、`shell.overlay` / `settings.section` 插槽仍在。
+
+**已知会退化**：`ctx.settingsScope` 在 0.3 已不存在 → 设置页里的「面板设置卡片」会被
+`try/catch` 跳过（日志 warn），宠物本体/面板不受影响。
+
+**验证**：`plugin_manager.set_bundle(dsh-pet, true)` → `applied`，无 warnings；
+`dsh --profile web --dump-config` 能看到 dsh-pet 行；web profile 启动日志里 pet 插件已
+进入加载（waiting for connection —— 该 web profile 还有自己的旧 `trustedHosts: ctx.webRuntime`
+配置问题，与本插件无关）。需要重启桌面 App 才会重新组合。

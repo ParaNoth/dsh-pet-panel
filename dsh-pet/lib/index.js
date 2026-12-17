@@ -1565,12 +1565,24 @@ function apply(ctx) {
 		const port = typeof ctx.webServer?.port === "number" ? ctx.webServer.port : 0;
 		if (!port || port <= 0) return null;
 		const base = `http://127.0.0.1:${port}/`;
+		// DSH ≤0.2：Connection.authenticatedUrl(base) 给的是带 token 的地址。
 		try {
-			const url = ctx.connection?.authenticatedUrl?.(base);
-			return typeof url === "string" && url.length > 0 ? url : base;
-		} catch {
-			return base;
-		}
+			const fn = ctx.connection?.authenticatedUrl;
+			if (typeof fn === "function") {
+				const url = fn.call(ctx.connection, base);
+				if (typeof url === "string" && url.length > 0) return url;
+			}
+		} catch { /* fall through to the 0.3 path */ }
+		// DSH 0.3：Connection.authenticatedUrl 已移除；Token 认证插件通过 `webserver/entry-url`
+		// 事件贡献签名 URL（DSH 自己就是这么取入口地址的）。发一次事件、取它给的 url。
+		try {
+			const entries = [];
+			ctx.emit(ctx.webServer, "webserver/entry-url", base, entries);
+			for (const e of entries) {
+				if (e && typeof e.url === "string" && e.url.length > 0) return e.url;
+			}
+		} catch { /* older hosts have no such event; fall back to the bare URL */ }
+		return base;
 	};
 	const sessionListPayload = () => {
 		const rows = [];
@@ -2422,6 +2434,9 @@ function apply(ctx) {
 	ctx.effect(() => ctx.webServer.register({
 		kind: "prefix",
 		path: ROUTE_PREFIX,
+		// DSH 0.3 起 webServer.register 的路由默认 auth: "required"；此前它们是公开路由
+		// （本机监听，宠物窗口/页面直接取配置与素材）。显式声明 anonymous 保持原行为。
+		auth: "anonymous",
 		handler: async (req, res) => {
 			try {
 				const body = req.method === "PUT" || req.method === "POST" ? await readBody(req) : void 0;
